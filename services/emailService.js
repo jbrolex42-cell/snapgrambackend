@@ -1,4 +1,4 @@
-const RESEND_API_URL = "https://api.resend.com/emails";
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -9,20 +9,16 @@ function escapeHtml(value = "") {
     .replace(/'/g, "&#039;");
 }
 
-async function sendEmail({
-  to,
-  subject,
-  text,
-  html,
-}) {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.EMAIL_FROM;
+async function sendEmail({ to, subject, text, html }) {
+  const apiKey = process.env.BREVO_API_KEY;
+  const fromEmail = process.env.EMAIL_FROM;
+  const fromName = process.env.EMAIL_FROM_NAME || "Snapgram";
 
   if (!apiKey) {
-    throw new Error("RESEND_API_KEY is not configured.");
+    throw new Error("BREVO_API_KEY is not configured.");
   }
 
-  if (!from) {
+  if (!fromEmail) {
     throw new Error("EMAIL_FROM is not configured.");
   }
 
@@ -30,30 +26,32 @@ async function sendEmail({
     throw new Error("Recipient email address is required.");
   }
 
-  const response = await fetch(RESEND_API_URL, {
+  const response = await fetch(BREVO_API_URL, {
     method: "POST",
-
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      "api-key": apiKey,
       "Content-Type": "application/json",
+      Accept: "application/json",
     },
-
     body: JSON.stringify({
-      from,
-      to: [to],
+      sender: {
+        name: fromName,
+        email: fromEmail,
+      },
+      to: [{ email: to }],
       subject,
-      text,
-      html,
+      textContent: text,
+      htmlContent: html,
     }),
   });
 
   const result = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    console.error("[EMAIL] RESEND DELIVERY FAILED:", {
+    console.error("[EMAIL] BREVO DELIVERY FAILED:", {
       status: response.status,
       message: result?.message || "Email delivery failed.",
-      name: result?.name,
+      code: result?.code,
     });
 
     throw new Error(
@@ -61,8 +59,8 @@ async function sendEmail({
     );
   }
 
-  console.log("[EMAIL] EMAIL ACCEPTED BY RESEND:", {
-    emailId: result?.id || "unknown",
+  console.log("[EMAIL] EMAIL ACCEPTED BY BREVO:", {
+    messageId: result?.messageId || "unknown",
   });
 
   return result;
@@ -74,24 +72,17 @@ async function sendPasswordResetEmail({
   resetToken,
 }) {
   if (!email) {
-    throw new Error(
-      "Password reset email address is required."
-    );
+    throw new Error("Password reset email address is required.");
   }
 
   if (!resetToken) {
-    throw new Error(
-      "Password reset token is required."
-    );
+    throw new Error("Password reset token is required.");
   }
 
   const mobileAppUrl =
-    process.env.MOBILE_APP_URL ||
-    "mobile://reset-password";
+    process.env.MOBILE_APP_URL || "mobile://reset-password";
 
-  const separator = mobileAppUrl.includes("?")
-    ? "&"
-    : "?";
+  const separator = mobileAppUrl.includes("?") ? "&" : "?";
 
   const resetUrl =
     `${mobileAppUrl}${separator}token=${encodeURIComponent(resetToken)}`;
@@ -121,31 +112,10 @@ Snapgram`;
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Reset your Snapgram password</title>
       </head>
-
-      <body style="
-        margin:0;
-        padding:0;
-        background:#fafafa;
-        font-family:Arial,Helvetica,sans-serif;
-        color:#262626;
-      ">
-        <div style="
-          max-width:520px;
-          margin:0 auto;
-          padding:40px 20px;
-        ">
-          <div style="
-            background:#ffffff;
-            border:1px solid #dbdbdb;
-            border-radius:12px;
-            padding:32px 24px;
-          ">
-            <h1 style="
-              text-align:center;
-              font-size:32px;
-              margin:0 0 32px;
-              color:#262626;
-            ">
+      <body style="margin:0;padding:0;background:#fafafa;font-family:Arial,Helvetica,sans-serif;color:#262626;">
+        <div style="max-width:520px;margin:0 auto;padding:40px 20px;">
+          <div style="background:#ffffff;border:1px solid #dbdbdb;border-radius:12px;padding:32px 24px;">
+            <h1 style="text-align:center;font-size:32px;margin:0 0 32px;color:#262626;">
               Snapgram
             </h1>
 
@@ -162,46 +132,20 @@ Snapgram`;
             </p>
 
             <div style="text-align:center;margin:30px 0;">
-              <a
-                href="${safeResetUrl}"
-                style="
-                  display:inline-block;
-                  background:#0095F6;
-                  color:#ffffff;
-                  padding:13px 28px;
-                  border-radius:8px;
-                  text-decoration:none;
-                  font-size:15px;
-                  font-weight:bold;
-                "
-              >
+              <a href="${safeResetUrl}" style="display:inline-block;background:#0095F6;color:#ffffff;padding:13px 28px;border-radius:8px;text-decoration:none;font-size:15px;font-weight:bold;">
                 Reset password
               </a>
             </div>
 
-            <p style="
-              font-size:14px;
-              line-height:1.6;
-              color:#737373;
-            ">
+            <p style="font-size:14px;line-height:1.6;color:#737373;">
               This link expires in 1 hour.
             </p>
 
-            <p style="
-              font-size:14px;
-              line-height:1.6;
-              color:#737373;
-            ">
-              If you didn't request a password reset,
-              you can safely ignore this email.
+            <p style="font-size:14px;line-height:1.6;color:#737373;">
+              If you didn't request a password reset, you can safely ignore this email.
             </p>
 
-            <div style="
-              margin-top:32px;
-              padding-top:20px;
-              border-top:1px solid #efefef;
-              text-align:center;
-            ">
+            <div style="margin-top:32px;padding-top:20px;border-top:1px solid #efefef;text-align:center;">
               <p style="font-size:13px;color:#8e8e8e;">
                 — Snapgram
               </p>
@@ -260,30 +204,10 @@ Snapgram`;
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Snapgram security code</title>
       </head>
-
-      <body style="
-        margin:0;
-        padding:0;
-        background:#fafafa;
-        font-family:Arial,Helvetica,sans-serif;
-        color:#262626;
-      ">
-        <div style="
-          max-width:520px;
-          margin:0 auto;
-          padding:40px 20px;
-        ">
-          <div style="
-            background:#ffffff;
-            border:1px solid #dbdbdb;
-            border-radius:12px;
-            padding:32px 24px;
-          ">
-            <h1 style="
-              text-align:center;
-              font-size:32px;
-              margin:0 0 30px;
-            ">
+      <body style="margin:0;padding:0;background:#fafafa;font-family:Arial,Helvetica,sans-serif;color:#262626;">
+        <div style="max-width:520px;margin:0 auto;padding:40px 20px;">
+          <div style="background:#ffffff;border:1px solid #dbdbdb;border-radius:12px;padding:32px 24px;">
+            <h1 style="text-align:center;font-size:32px;margin:0 0 30px;">
               Snapgram
             </h1>
 
@@ -300,43 +224,20 @@ Snapgram`;
             </p>
 
             <div style="margin:30px 0;text-align:center;">
-              <div style="
-                display:inline-block;
-                padding:16px 28px;
-                border:1px solid #dbdbdb;
-                border-radius:10px;
-                font-size:32px;
-                font-weight:bold;
-                letter-spacing:8px;
-                color:#262626;
-              ">
+              <div style="display:inline-block;padding:16px 28px;border:1px solid #dbdbdb;border-radius:10px;font-size:32px;font-weight:bold;letter-spacing:8px;color:#262626;">
                 ${safeCode}
               </div>
             </div>
 
-            <p style="
-              font-size:14px;
-              line-height:1.6;
-              color:#737373;
-            ">
+            <p style="font-size:14px;line-height:1.6;color:#737373;">
               This code expires in 10 minutes.
             </p>
 
-            <p style="
-              font-size:14px;
-              line-height:1.6;
-              color:#737373;
-            ">
-              If you did not try to sign in,
-              change your password immediately.
+            <p style="font-size:14px;line-height:1.6;color:#737373;">
+              If you did not try to sign in, change your password immediately.
             </p>
 
-            <div style="
-              margin-top:30px;
-              padding-top:20px;
-              border-top:1px solid #efefef;
-              text-align:center;
-            ">
+            <div style="margin-top:30px;padding-top:20px;border-top:1px solid #efefef;text-align:center;">
               <span style="color:#8e8e8e;font-size:13px;">
                 — Snapgram Security
               </span>
