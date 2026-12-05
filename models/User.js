@@ -108,6 +108,7 @@ const userSchema = new mongoose.Schema(
         "pending",
         "approved",
         "rejected",
+        "verified",
       ],
       default: "none",
       index: true,
