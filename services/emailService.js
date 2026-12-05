@@ -1,28 +1,4 @@
-const nodemailer = require("nodemailer");
-
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-
-  port: Number(process.env.SMTP_PORT || 587),
-
-  secure: String(process.env.SMTP_SECURE).toLowerCase() === "true",
-
-  // Force IPv4 to avoid IPv6 connectivity errors on Render.
-  family: 4,
-
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASSWORD,
-  },
-
-  connectionTimeout: 20000,
-  greetingTimeout: 20000,
-  socketTimeout: 30000,
-});
-
-// ============================================
-// HTML ESCAPING
-// ============================================
+const RESEND_API_URL = "https://api.resend.com/emails";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -33,9 +9,64 @@ function escapeHtml(value = "") {
     .replace(/'/g, "&#039;");
 }
 
-// ============================================
-// PASSWORD RESET EMAIL
-// ============================================
+async function sendEmail({
+  to,
+  subject,
+  text,
+  html,
+}) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
+
+  if (!apiKey) {
+    throw new Error("RESEND_API_KEY is not configured.");
+  }
+
+  if (!from) {
+    throw new Error("EMAIL_FROM is not configured.");
+  }
+
+  if (!to) {
+    throw new Error("Recipient email address is required.");
+  }
+
+  const response = await fetch(RESEND_API_URL, {
+    method: "POST",
+
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject,
+      text,
+      html,
+    }),
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    console.error("[EMAIL] RESEND DELIVERY FAILED:", {
+      status: response.status,
+      message: result?.message || "Email delivery failed.",
+      name: result?.name,
+    });
+
+    throw new Error(
+      result?.message || "Unable to send email. Please try again."
+    );
+  }
+
+  console.log("[EMAIL] EMAIL ACCEPTED BY RESEND:", {
+    emailId: result?.id || "unknown",
+  });
+
+  return result;
+}
 
 async function sendPasswordResetEmail({
   email,
@@ -43,17 +74,24 @@ async function sendPasswordResetEmail({
   resetToken,
 }) {
   if (!email) {
-    throw new Error("Password reset email address is required.");
+    throw new Error(
+      "Password reset email address is required."
+    );
   }
 
   if (!resetToken) {
-    throw new Error("Password reset token is required.");
+    throw new Error(
+      "Password reset token is required."
+    );
   }
 
   const mobileAppUrl =
-    process.env.MOBILE_APP_URL || "mobile://reset-password";
+    process.env.MOBILE_APP_URL ||
+    "mobile://reset-password";
 
-  const separator = mobileAppUrl.includes("?") ? "&" : "?";
+  const separator = mobileAppUrl.includes("?")
+    ? "&"
+    : "?";
 
   const resetUrl =
     `${mobileAppUrl}${separator}token=${encodeURIComponent(resetToken)}`;
@@ -61,12 +99,7 @@ async function sendPasswordResetEmail({
   const safeUsername = escapeHtml(username || "there");
   const safeResetUrl = escapeHtml(resetUrl);
 
-  await transporter.sendMail({
-    from: process.env.EMAIL_FROM || process.env.SMTP_USER,
-    to: email,
-    subject: "Reset your Snapgram password",
-
-    text: `Hi ${username || "there"},
+  const text = `Hi ${username || "there"},
 
 We received a request to reset your Snapgram password.
 
@@ -78,110 +111,114 @@ This link expires in 1 hour.
 
 If you didn't request a password reset, you can safely ignore this email.
 
-Snapgram`,
+Snapgram`;
 
-    html: `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="UTF-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <title>Reset your Snapgram password</title>
-        </head>
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Reset your Snapgram password</title>
+      </head>
 
-        <body style="
-          margin:0;
-          padding:0;
-          background:#fafafa;
-          font-family:Arial,Helvetica,sans-serif;
-          color:#262626;
+      <body style="
+        margin:0;
+        padding:0;
+        background:#fafafa;
+        font-family:Arial,Helvetica,sans-serif;
+        color:#262626;
+      ">
+        <div style="
+          max-width:520px;
+          margin:0 auto;
+          padding:40px 20px;
         ">
           <div style="
-            max-width:520px;
-            margin:0 auto;
-            padding:40px 20px;
+            background:#ffffff;
+            border:1px solid #dbdbdb;
+            border-radius:12px;
+            padding:32px 24px;
           ">
-            <div style="
-              background:#ffffff;
-              border:1px solid #dbdbdb;
-              border-radius:12px;
-              padding:32px 24px;
+            <h1 style="
+              text-align:center;
+              font-size:32px;
+              margin:0 0 32px;
+              color:#262626;
             ">
-              <h1 style="
-                text-align:center;
-                font-size:32px;
-                margin:0 0 32px;
-                color:#262626;
-              ">
-                Snapgram
-              </h1>
+              Snapgram
+            </h1>
 
-              <h2 style="
-                font-size:22px;
-                margin:0 0 20px;
-              ">
-                Reset your password
-              </h2>
+            <h2 style="font-size:22px;margin:0 0 20px;">
+              Reset your password
+            </h2>
 
-              <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">
-                Hi ${safeUsername},
+            <p style="font-size:15px;line-height:1.6;">
+              Hi ${safeUsername},
+            </p>
+
+            <p style="font-size:15px;line-height:1.6;">
+              We received a request to reset your Snapgram password.
+            </p>
+
+            <div style="text-align:center;margin:30px 0;">
+              <a
+                href="${safeResetUrl}"
+                style="
+                  display:inline-block;
+                  background:#0095F6;
+                  color:#ffffff;
+                  padding:13px 28px;
+                  border-radius:8px;
+                  text-decoration:none;
+                  font-size:15px;
+                  font-weight:bold;
+                "
+              >
+                Reset password
+              </a>
+            </div>
+
+            <p style="
+              font-size:14px;
+              line-height:1.6;
+              color:#737373;
+            ">
+              This link expires in 1 hour.
+            </p>
+
+            <p style="
+              font-size:14px;
+              line-height:1.6;
+              color:#737373;
+            ">
+              If you didn't request a password reset,
+              you can safely ignore this email.
+            </p>
+
+            <div style="
+              margin-top:32px;
+              padding-top:20px;
+              border-top:1px solid #efefef;
+              text-align:center;
+            ">
+              <p style="font-size:13px;color:#8e8e8e;">
+                — Snapgram
               </p>
-
-              <p style="font-size:15px;line-height:1.6;margin:0 0 24px;">
-                We received a request to reset your Snapgram password.
-              </p>
-
-              <div style="text-align:center;margin:30px 0;">
-                <a
-                  href="${safeResetUrl}"
-                  style="
-                    display:inline-block;
-                    background:#0095F6;
-                    color:#ffffff;
-                    padding:13px 28px;
-                    border-radius:8px;
-                    text-decoration:none;
-                    font-size:15px;
-                    font-weight:bold;
-                  "
-                >
-                  Reset password
-                </a>
-              </div>
-
-              <p style="font-size:14px;line-height:1.6;color:#737373;margin:24px 0 8px;">
-                This link expires in 1 hour.
-              </p>
-
-              <p style="font-size:14px;line-height:1.6;color:#737373;margin:0;">
-                If you didn't request a password reset, you can safely ignore this email.
-              </p>
-
-              <div style="
-                margin-top:32px;
-                padding-top:20px;
-                border-top:1px solid #efefef;
-              ">
-                <p style="
-                  font-size:13px;
-                  color:#8e8e8e;
-                  margin:0;
-                  text-align:center;
-                ">
-                  — Snapgram
-                </p>
-              </div>
             </div>
           </div>
-        </body>
-      </html>
-    `,
+        </div>
+      </body>
+    </html>
+  `;
+
+  return sendEmail({
+    to: email,
+    subject: "Reset your Snapgram password",
+    text,
+    html,
   });
 }
-
-// ============================================
-// TWO-FACTOR AUTHENTICATION EMAIL
-// ============================================
 
 async function sendTwoFactorCode({
   email,
@@ -203,12 +240,7 @@ async function sendTwoFactorCode({
   const safeUsername = escapeHtml(username || "there");
   const safeCode = escapeHtml(code);
 
-  await transporter.sendMail({
-    from: process.env.EMAIL_FROM || process.env.SMTP_USER,
-    to: email,
-    subject: "Your Snapgram security code",
-
-    text: `Hi ${username || "there"},
+  const text = `Hi ${username || "there"},
 
 Your Snapgram security code is:
 
@@ -218,99 +250,110 @@ This code expires in 10 minutes.
 
 If you did not try to sign in to Snapgram, please change your password immediately.
 
-Snapgram`,
+Snapgram`;
 
-    html: `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="UTF-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <title>Snapgram security code</title>
-        </head>
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Snapgram security code</title>
+      </head>
 
-        <body style="
-          margin:0;
-          padding:0;
-          background:#fafafa;
-          font-family:Arial,Helvetica,sans-serif;
-          color:#262626;
+      <body style="
+        margin:0;
+        padding:0;
+        background:#fafafa;
+        font-family:Arial,Helvetica,sans-serif;
+        color:#262626;
+      ">
+        <div style="
+          max-width:520px;
+          margin:0 auto;
+          padding:40px 20px;
         ">
           <div style="
-            max-width:520px;
-            margin:0 auto;
-            padding:40px 20px;
+            background:#ffffff;
+            border:1px solid #dbdbdb;
+            border-radius:12px;
+            padding:32px 24px;
           ">
-            <div style="
-              background:#ffffff;
-              border:1px solid #dbdbdb;
-              border-radius:12px;
-              padding:32px 24px;
+            <h1 style="
+              text-align:center;
+              font-size:32px;
+              margin:0 0 30px;
             ">
-              <h1 style="
-                text-align:center;
-                font-size:32px;
-                margin:0 0 30px;
-              ">
-                Snapgram
-              </h1>
+              Snapgram
+            </h1>
 
-              <h2 style="font-size:22px;margin:0 0 18px;">
-                Security code
-              </h2>
+            <h2 style="font-size:22px;margin:0 0 18px;">
+              Security code
+            </h2>
 
-              <p style="font-size:15px;line-height:1.6;">
-                Hi ${safeUsername},
-              </p>
+            <p style="font-size:15px;line-height:1.6;">
+              Hi ${safeUsername},
+            </p>
 
-              <p style="font-size:15px;line-height:1.6;">
-                Use the following code to complete your Snapgram login:
-              </p>
+            <p style="font-size:15px;line-height:1.6;">
+              Use the following code to complete your Snapgram login:
+            </p>
 
-              <div style="margin:30px 0;text-align:center;">
-                <div style="
-                  display:inline-block;
-                  padding:16px 28px;
-                  border:1px solid #dbdbdb;
-                  border-radius:10px;
-                  font-size:32px;
-                  font-weight:bold;
-                  letter-spacing:8px;
-                  color:#262626;
-                ">
-                  ${safeCode}
-                </div>
-              </div>
-
-              <p style="font-size:14px;line-height:1.6;color:#737373;">
-                This code expires in 10 minutes.
-              </p>
-
-              <p style="font-size:14px;line-height:1.6;color:#737373;">
-                If you did not try to sign in, change your password immediately.
-              </p>
-
+            <div style="margin:30px 0;text-align:center;">
               <div style="
-                margin-top:30px;
-                padding-top:20px;
-                border-top:1px solid #efefef;
-                text-align:center;
+                display:inline-block;
+                padding:16px 28px;
+                border:1px solid #dbdbdb;
+                border-radius:10px;
+                font-size:32px;
+                font-weight:bold;
+                letter-spacing:8px;
+                color:#262626;
               ">
-                <span style="color:#8e8e8e;font-size:13px;">
-                  — Snapgram Security
-                </span>
+                ${safeCode}
               </div>
             </div>
+
+            <p style="
+              font-size:14px;
+              line-height:1.6;
+              color:#737373;
+            ">
+              This code expires in 10 minutes.
+            </p>
+
+            <p style="
+              font-size:14px;
+              line-height:1.6;
+              color:#737373;
+            ">
+              If you did not try to sign in,
+              change your password immediately.
+            </p>
+
+            <div style="
+              margin-top:30px;
+              padding-top:20px;
+              border-top:1px solid #efefef;
+              text-align:center;
+            ">
+              <span style="color:#8e8e8e;font-size:13px;">
+                — Snapgram Security
+              </span>
+            </div>
           </div>
-        </body>
-      </html>
-    `,
+        </div>
+      </body>
+    </html>
+  `;
+
+  return sendEmail({
+    to: email,
+    subject: "Your Snapgram security code",
+    text,
+    html,
   });
 }
-
-// ============================================
-// EXPORTS
-// ============================================
 
 module.exports = {
   sendPasswordResetEmail,
