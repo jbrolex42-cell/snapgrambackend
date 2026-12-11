@@ -55,10 +55,11 @@ async function getNotifications(req, res) {
       notifications,
     });
   } catch (error) {
-    console.error(
-      "GET NOTIFICATIONS ERROR:",
-      error
-    );
+    console.error("GET NOTIFICATIONS ERROR:", {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    });
 
     return res.status(500).json({
       message: "Unable to load notifications",
@@ -80,20 +81,20 @@ async function getUnreadCount(req, res) {
       });
     }
 
-    const count =
-      await Notification.countDocuments({
-        recipient: recipientId,
-        isRead: false,
-      });
+    const count = await Notification.countDocuments({
+      recipient: recipientId,
+      isRead: false,
+    });
 
     return res.status(200).json({
       count,
     });
   } catch (error) {
-    console.error(
-      "GET UNREAD COUNT ERROR:",
-      error
-    );
+    console.error("GET UNREAD COUNT ERROR:", {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    });
 
     return res.status(500).json({
       message: "Unable to get notification count",
@@ -137,10 +138,11 @@ async function markAsRead(req, res) {
       notification,
     });
   } catch (error) {
-    console.error(
-      "MARK NOTIFICATION READ ERROR:",
-      error
-    );
+    console.error("MARK NOTIFICATION READ ERROR:", {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    });
 
     return res.status(500).json({
       message: "Unable to update notification",
@@ -174,10 +176,11 @@ async function markAllAsRead(req, res) {
       message: "All notifications marked as read",
     });
   } catch (error) {
-    console.error(
-      "MARK ALL NOTIFICATIONS READ ERROR:",
-      error
-    );
+    console.error("MARK ALL NOTIFICATIONS READ ERROR:", {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    });
 
     return res.status(500).json({
       message: "Unable to update notifications",

@@ -39,12 +39,6 @@ async function searchMusic(req, res) {
       50
     );
 
-    /*
-     * Empty search:
-     *
-     * Do NOT call the provider's search endpoint without
-     * a search term. Use featured music instead.
-     */
     if (!query) {
       const tracks =
         await getFeaturedTracks(limit);

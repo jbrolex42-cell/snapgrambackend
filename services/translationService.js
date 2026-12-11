@@ -194,27 +194,16 @@ async function translateText({
     textLength: cleanText.length,
   });
 
-  /*
-   * If the mobile client did not provide a source language,
-   * detect it first.
-   */
   if (!source) {
     source = await detectLanguage(cleanText);
   }
 
-  /*
-   * If detection failed, LibreTranslate cannot reliably
-   * translate using the explicit language endpoint.
-   */
   if (!source) {
     throw new Error(
       "Unable to detect source language"
     );
   }
 
-  /*
-   * No translation is necessary.
-   */
   if (source === target) {
     return {
       translatedText: cleanText,

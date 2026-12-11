@@ -142,15 +142,6 @@ function normalizeTrack(track) {
     }
   }
 
-  /*
-   * IMPORTANT:
-   *
-   * Do not force audioUrl to "".
-   *
-   * Different provider responses may expose a playable/preview
-   * URL under different fields. Preserve one if the provider
-   * actually supplies it.
-   */
   const audioUrl =
     track.audioUrl ||
     track.audioURL ||
@@ -183,11 +174,6 @@ function normalizeTrack(track) {
 
     durationMs,
 
-    /*
-     * This URL points back to Snapgram's authenticated preview
-     * endpoint. The mobile app can use it when the provider's
-     * search response doesn't contain a direct audio URL.
-     */
     previewUrl:
       `/music/${encodeURIComponent(
         providerTrackId
@@ -485,13 +471,6 @@ async function getTrackById(providerTrackId) {
   );
 }
 
-/*
- * Returns the provider's HLS preview information.
- *
- * The controller exposes this through:
- *
- * GET /api/music/:id/preview
- */
 async function getTrackPreview(providerTrackId) {
   if (!providerTrackId) {
     const error = new Error(
@@ -619,18 +598,12 @@ async function getTrackVersion(jobId) {
 }
 
 async function incrementPlayCount() {
-  /*
-   * Currently handled by provider/analytics.
-   * Keep endpoint functional without failing the client.
-   */
+
   return;
 }
 
 async function incrementUseCount() {
-  /*
-   * Currently handled by provider/analytics.
-   * Keep endpoint functional without failing the client.
-   */
+
   return;
 }
 
