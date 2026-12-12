@@ -6,6 +6,7 @@ const registerLiveSocket = require("./liveSocket");
 
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
+const registerMessageSocket = require("./messageSocket");
 
 function normalizeId(value) {
   if (!value) {
@@ -574,3 +575,12 @@ function initializeSocket(server) {
 module.exports = {
   initializeSocket,
 };
+
+try {
+  registerMessageSocket(io, socket);
+} catch (error) {
+  console.error(
+    "MESSAGE SOCKET REGISTRATION ERROR:",
+    error
+  );
+}

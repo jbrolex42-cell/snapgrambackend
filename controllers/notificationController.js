@@ -9,7 +9,6 @@ require("../models/Live");
 
 const Notification = require("../models/Notification");
 
-// GET /notifications
 async function getNotifications(req, res) {
   try {
     const recipientId = req.user?._id;
@@ -81,7 +80,6 @@ async function getNotifications(req, res) {
   }
 }
 
-// GET /notifications/unread-count
 async function getUnreadCount(req, res) {
   try {
     const recipientId = req.user?._id;
@@ -113,7 +111,6 @@ async function getUnreadCount(req, res) {
   }
 }
 
-// PATCH /notifications/:id/read
 async function markAsRead(req, res) {
   try {
     const recipientId = req.user?._id;
@@ -162,7 +159,6 @@ async function markAsRead(req, res) {
   }
 }
 
-// PATCH /notifications/read-all
 async function markAllAsRead(req, res) {
   try {
     const recipientId = req.user?._id;

@@ -250,11 +250,12 @@ async function startServer() {
       "[startup] MongoDB connected successfully"
     );
 
-    initializeSocket(server);
+    const io = initializeSocket(server);
+      app.set("io", io);
 
-    console.log(
-      "[startup] Socket.IO initialized successfully"
-    );
+      console.log(
+         "[startup] Socket.IO initialized successfully"
+      );
 
     server.listen(PORT, () => {
       console.log(
