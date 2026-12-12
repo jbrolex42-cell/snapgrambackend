@@ -80,6 +80,12 @@ const deviceSchema = new mongoose.Schema(
       max: 2147483647,
     },
 
+    nextPreKeyId: {
+     type: Number,
+     default: 1,
+       min: 1,
+    },
+    
     registrationId: {
       type: Number,
       required: true,

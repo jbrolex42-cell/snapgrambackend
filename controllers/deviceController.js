@@ -13,27 +13,118 @@ function getUserId(req) {
 }
 
 function normalizeBase64(value, fieldName = "key data") {
-  if (!value) {
-    throw new Error(`Missing ${fieldName}`);
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`Missing or invalid ${fieldName}`);
   }
 
-  const normalized = String(value).trim();
-
-  if (!normalized) {
-    throw new Error(`Missing ${fieldName}`);
-  }
-
-  return normalized;
+  return value.trim();
 }
 
 function normalizePositiveInteger(value, fieldName) {
   const number = Number(value);
 
-  if (!Number.isInteger(number) || number < 1) {
+  if (!Number.isSafeInteger(number) || number < 1) {
     throw new Error(`Invalid ${fieldName}`);
   }
 
   return number;
+}
+
+function normalizePreKeys(preKeys) {
+  if (!Array.isArray(preKeys)) {
+    throw new Error("preKeys must be an array");
+  }
+
+  const seen = new Set();
+
+  return preKeys.map((key, index) => {
+    if (!key || key.keyId === undefined || !key.publicKey) {
+      throw new Error(`Invalid pre-key at index ${index}`);
+    }
+
+    const keyId = normalizePositiveInteger(
+      key.keyId,
+      `preKeys[${index}].keyId`
+    );
+
+    if (seen.has(keyId)) {
+      throw new Error(`Duplicate pre-key ID: ${keyId}`);
+    }
+
+    seen.add(keyId);
+
+    return {
+      keyId,
+      publicKey: normalizeBase64(
+        key.publicKey,
+        `preKeys[${index}].publicKey`
+      ),
+    };
+  });
+}
+
+function normalizeSignedPreKey(value) {
+  if (
+    !value ||
+    value.keyId === undefined ||
+    !value.publicKey ||
+    !value.signature
+  ) {
+    throw new Error("Invalid signed pre-key");
+  }
+
+  return {
+    keyId: normalizePositiveInteger(
+      value.keyId,
+      "signedPreKey.keyId"
+    ),
+    publicKey: normalizeBase64(
+      value.publicKey,
+      "signedPreKey.publicKey"
+    ),
+    signature: normalizeBase64(
+      value.signature,
+      "signedPreKey.signature"
+    ),
+    createdAt: value.createdAt
+      ? new Date(value.createdAt)
+      : new Date(),
+    expiresAt: value.expiresAt
+      ? new Date(value.expiresAt)
+      : null,
+  };
+}
+
+function normalizeKyberPreKey(value) {
+  if (
+    !value ||
+    value.keyId === undefined ||
+    !value.publicKey ||
+    !value.signature
+  ) {
+    throw new Error("Invalid Kyber pre-key");
+  }
+
+  return {
+    keyId: normalizePositiveInteger(
+      value.keyId,
+      "kyberPreKey.keyId"
+    ),
+    publicKey: normalizeBase64(
+      value.publicKey,
+      "kyberPreKey.publicKey"
+    ),
+    signature: normalizeBase64(
+      value.signature,
+      "kyberPreKey.signature"
+    ),
+    createdAt: value.createdAt
+      ? new Date(value.createdAt)
+      : new Date(),
+    expiresAt: value.expiresAt
+      ? new Date(value.expiresAt)
+      : null,
+  };
 }
 
 async function registerDevice(req, res) {
@@ -57,62 +148,6 @@ async function registerDevice(req, res) {
       preKeys,
     } = req.body || {};
 
-    if (
-      deviceId === undefined ||
-      deviceId === null ||
-      !Number.isInteger(Number(deviceId)) ||
-      Number(deviceId) < 1
-    ) {
-      return res.status(400).json({
-        message: "Valid deviceId is required",
-      });
-    }
-
-    if (
-      registrationId === undefined ||
-      registrationId === null ||
-      !Number.isInteger(Number(registrationId)) ||
-      Number(registrationId) < 1
-    ) {
-      return res.status(400).json({
-        message: "Valid registrationId is required",
-      });
-    }
-
-    if (!identityKey) {
-      return res.status(400).json({
-        message: "identityKey is required",
-      });
-    }
-
-    if (
-      !signedPreKey ||
-      signedPreKey.keyId === undefined ||
-      !signedPreKey.publicKey ||
-      !signedPreKey.signature
-    ) {
-      return res.status(400).json({
-        message: "Invalid signed pre-key",
-      });
-    }
-
-    if (
-      !kyberPreKey ||
-      kyberPreKey.keyId === undefined ||
-      !kyberPreKey.publicKey ||
-      !kyberPreKey.signature
-    ) {
-      return res.status(400).json({
-        message: "Invalid Kyber pre-key",
-      });
-    }
-
-    if (!Array.isArray(preKeys)) {
-      return res.status(400).json({
-        message: "preKeys must be an array",
-      });
-    }
-
     const normalizedDeviceId = normalizePositiveInteger(
       deviceId,
       "deviceId"
@@ -123,134 +158,105 @@ async function registerDevice(req, res) {
       "registrationId"
     );
 
-    const normalizedSignedPreKeyId = normalizePositiveInteger(
-      signedPreKey.keyId,
-      "signedPreKey.keyId"
+    const normalizedIdentityKey = normalizeBase64(
+      identityKey,
+      "identityKey"
     );
 
-    const normalizedKyberPreKeyId = normalizePositiveInteger(
-      kyberPreKey.keyId,
-      "kyberPreKey.keyId"
-    );
+    const normalizedSignedPreKey =
+      normalizeSignedPreKey(signedPreKey);
 
-    const normalizedPreKeys = preKeys.map((key, index) => {
-      if (!key || key.keyId === undefined || !key.publicKey) {
-        throw new Error(
-          `Invalid pre-key at index ${index}`
-        );
-      }
+    const normalizedKyberPreKey =
+      normalizeKyberPreKey(kyberPreKey);
 
-      return {
-        keyId: normalizePositiveInteger(
-          key.keyId,
-          `preKeys[${index}].keyId`
-        ),
-
-        publicKey: normalizeBase64(
-          key.publicKey,
-          `preKeys[${index}].publicKey`
-        ),
-      };
-    });
+    const normalizedPreKeys = normalizePreKeys(preKeys);
 
     let result;
+    let added = 0;
 
     await mongoSession.withTransaction(async () => {
-      const device = await Device.findOneAndUpdate(
-        {
-          user: userId,
-          deviceId: normalizedDeviceId,
-        },
-        {
-          $set: {
-            registrationId: normalizedRegistrationId,
+      let device = await Device.findOne({
+        user: userId,
+        deviceId: normalizedDeviceId,
+      }).session(mongoSession);
 
-            identityKey: normalizeBase64(
-              identityKey,
-              "identityKey"
-            ),
-
-            signedPreKey: {
-              keyId: normalizedSignedPreKeyId,
-
-              publicKey: normalizeBase64(
-                signedPreKey.publicKey,
-                "signedPreKey.publicKey"
-              ),
-
-              signature: normalizeBase64(
-                signedPreKey.signature,
-                "signedPreKey.signature"
-              ),
-
-              createdAt: signedPreKey.createdAt
-                ? new Date(signedPreKey.createdAt)
-                : new Date(),
-
-              expiresAt: signedPreKey.expiresAt
-                ? new Date(signedPreKey.expiresAt)
-                : null,
-            },
-
-            kyberPreKey: {
-              keyId: normalizedKyberPreKeyId,
-
-              publicKey: normalizeBase64(
-                kyberPreKey.publicKey,
-                "kyberPreKey.publicKey"
-              ),
-
-              signature: normalizeBase64(
-                kyberPreKey.signature,
-                "kyberPreKey.signature"
-              ),
-
-              createdAt: kyberPreKey.createdAt
-                ? new Date(kyberPreKey.createdAt)
-                : new Date(),
-
-              expiresAt: kyberPreKey.expiresAt
-                ? new Date(kyberPreKey.expiresAt)
-                : null,
-            },
-
-            isActive: true,
-            lastSeenAt: new Date(),
-          },
-        },
-        {
-          new: true,
-          upsert: true,
-          setDefaultsOnInsert: true,
-          session: mongoSession,
+      if (device) {
+        // Never silently replace an established device identity.
+        if (
+          device.registrationId !== normalizedRegistrationId ||
+          device.identityKey !== normalizedIdentityKey
+        ) {
+          const error = new Error(
+            "Device identity mismatch. Explicit device recovery is required."
+          );
+          error.statusCode = 409;
+          throw error;
         }
-      );
 
-      await PreKey.deleteMany(
-        {
-          device: device._id,
-        },
-        {
+        // Preserve existing signed and Kyber keys.
+        // Only update activity information.
+        device.isActive = true;
+        device.lastSeenAt = new Date();
+
+        await device.save({
           session: mongoSession,
-        }
-      );
-
-      if (normalizedPreKeys.length > 0) {
-        const documents = normalizedPreKeys.map((key) => ({
-          device: device._id,
-          keyId: key.keyId,
-          publicKey: key.publicKey,
-          consumed: false,
-          consumedAt: null,
-        }));
-
-        await PreKey.insertMany(
-          documents,
+        });
+      } else {
+        device = await Device.create(
+          [
+            {
+              user: userId,
+              deviceId: normalizedDeviceId,
+              registrationId: normalizedRegistrationId,
+              identityKey: normalizedIdentityKey,
+              signedPreKey: normalizedSignedPreKey,
+              kyberPreKey: normalizedKyberPreKey,
+              isActive: true,
+              lastSeenAt: new Date(),
+            },
+          ],
           {
             session: mongoSession,
-            ordered: true,
           }
         );
+
+        device = device[0];
+      }
+
+      // Insert only new prekeys. Never delete or reset consumed keys.
+      if (normalizedPreKeys.length > 0) {
+        const existingKeys = await PreKey.find({
+          device: device._id,
+          keyId: {
+            $in: normalizedPreKeys.map((key) => key.keyId),
+          },
+        })
+          .select("keyId")
+          .session(mongoSession)
+          .lean();
+
+        const existingIds = new Set(
+          existingKeys.map((key) => key.keyId)
+        );
+
+        const newDocuments = normalizedPreKeys
+          .filter((key) => !existingIds.has(key.keyId))
+          .map((key) => ({
+            device: device._id,
+            keyId: key.keyId,
+            publicKey: key.publicKey,
+            consumed: false,
+            consumedAt: null,
+          }));
+
+        if (newDocuments.length > 0) {
+          await PreKey.insertMany(newDocuments, {
+            session: mongoSession,
+            ordered: true,
+          });
+
+          added = newDocuments.length;
+        }
       }
 
       result = device;
@@ -258,21 +264,21 @@ async function registerDevice(req, res) {
 
     return res.status(200).json({
       success: true,
-
       device: {
         id: result._id,
         deviceId: result.deviceId,
         registrationId: result.registrationId,
       },
+      addedPreKeys: added,
     });
   } catch (error) {
-    console.error(
-      "REGISTER DEVICE ERROR:",
-      error
-    );
+    console.error("REGISTER DEVICE ERROR:", error);
 
-    return res.status(500).json({
-      message: "Unable to register device",
+    return res.status(error.statusCode || 500).json({
+      message:
+        error.statusCode === 409
+          ? error.message
+          : "Unable to register device",
     });
   } finally {
     await mongoSession.endSession();
@@ -290,11 +296,7 @@ async function getUserDevices(req, res) {
       });
     }
 
-    if (
-      !mongoose.Types.ObjectId.isValid(
-        targetUserId
-      )
-    ) {
+    if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
       return res.status(400).json({
         message: "Invalid user id",
       });
@@ -314,10 +316,7 @@ async function getUserDevices(req, res) {
       devices,
     });
   } catch (error) {
-    console.error(
-      "GET DEVICES ERROR:",
-      error
-    );
+    console.error("GET DEVICES ERROR:", error);
 
     return res.status(500).json({
       message: "Unable to load devices",
@@ -336,11 +335,7 @@ async function getDevicePreKeyBundle(req, res) {
       });
     }
 
-    if (
-      !mongoose.Types.ObjectId.isValid(
-        targetUserId
-      )
-    ) {
+    if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
       return res.status(400).json({
         message: "Invalid user id",
       });
@@ -348,18 +343,11 @@ async function getDevicePreKeyBundle(req, res) {
 
     const requestedDeviceId =
       req.query.deviceId !== undefined
-        ? Number(req.query.deviceId)
+        ? normalizePositiveInteger(
+            req.query.deviceId,
+            "deviceId"
+          )
         : null;
-
-    if (
-      requestedDeviceId !== null &&
-      (!Number.isInteger(requestedDeviceId) ||
-        requestedDeviceId < 1)
-    ) {
-      return res.status(400).json({
-        message: "Invalid device id",
-      });
-    }
 
     const deviceQuery = {
       user: targetUserId,
@@ -367,13 +355,10 @@ async function getDevicePreKeyBundle(req, res) {
     };
 
     if (requestedDeviceId !== null) {
-      deviceQuery.deviceId =
-        requestedDeviceId;
+      deviceQuery.deviceId = requestedDeviceId;
     }
 
-    const device = await Device.findOne(
-      deviceQuery
-    )
+    const device = await Device.findOne(deviceQuery)
       .select(
         "_id deviceId registrationId identityKey signedPreKey kyberPreKey"
       )
@@ -391,87 +376,63 @@ async function getDevicePreKeyBundle(req, res) {
       !device.kyberPreKey
     ) {
       return res.status(409).json({
-        message:
-          "Device encryption keys are incomplete",
+        message: "Device encryption keys are incomplete",
       });
     }
 
-    const preKey =
-      await PreKey.findOneAndUpdate(
-        {
-          device: device._id,
-          consumed: false,
+    // Atomically reserve one unused one-time prekey.
+    const preKey = await PreKey.findOneAndUpdate(
+      {
+        device: device._id,
+        consumed: false,
+      },
+      {
+        $set: {
+          consumed: true,
+          consumedAt: new Date(),
         },
-        {
-          $set: {
-            consumed: true,
-            consumedAt: new Date(),
-          },
+      },
+      {
+        sort: {
+          createdAt: 1,
+          _id: 1,
         },
-        {
-          sort: {
-            createdAt: 1,
-          },
-
-          new: true,
-        }
-      ).lean();
+        new: true,
+      }
+    ).lean();
 
     return res.json({
       success: true,
-
       bundle: {
-        registrationId:
-          device.registrationId,
-
-        deviceId:
-          device.deviceId,
-
-        identityKey:
-          device.identityKey,
+        registrationId: device.registrationId,
+        deviceId: device.deviceId,
+        identityKey: device.identityKey,
 
         signedPreKey: {
-          keyId:
-            device.signedPreKey.keyId,
-
-          publicKey:
-            device.signedPreKey.publicKey,
-
-          signature:
-            device.signedPreKey.signature,
+          keyId: device.signedPreKey.keyId,
+          publicKey: device.signedPreKey.publicKey,
+          signature: device.signedPreKey.signature,
         },
 
         kyberPreKey: {
-          keyId:
-            device.kyberPreKey.keyId,
-
-          publicKey:
-            device.kyberPreKey.publicKey,
-
-          signature:
-            device.kyberPreKey.signature,
+          keyId: device.kyberPreKey.keyId,
+          publicKey: device.kyberPreKey.publicKey,
+          signature: device.kyberPreKey.signature,
         },
 
         preKey: preKey
           ? {
-              keyId:
-                preKey.keyId,
-
-              publicKey:
-                preKey.publicKey,
+              keyId: preKey.keyId,
+              publicKey: preKey.publicKey,
             }
           : null,
       },
     });
   } catch (error) {
-    console.error(
-      "GET PREKEY BUNDLE ERROR:",
-      error
-    );
+    console.error("GET PREKEY BUNDLE ERROR:", error);
 
     return res.status(500).json({
-      message:
-        "Unable to load encryption keys",
+      message: "Unable to load encryption keys",
     });
   }
 }
@@ -486,31 +447,14 @@ async function replenishPreKeys(req, res) {
       });
     }
 
-    const {
+    const { deviceId, preKeys } = req.body || {};
+
+    const normalizedDeviceId = normalizePositiveInteger(
       deviceId,
-      preKeys,
-    } = req.body || {};
+      "deviceId"
+    );
 
-    if (
-      deviceId === undefined ||
-      deviceId === null
-    ) {
-      return res.status(400).json({
-        message: "deviceId is required",
-      });
-    }
-
-    if (!Array.isArray(preKeys)) {
-      return res.status(400).json({
-        message: "preKeys must be an array",
-      });
-    }
-
-    const normalizedDeviceId =
-      normalizePositiveInteger(
-        deviceId,
-        "deviceId"
-      );
+    const normalizedPreKeys = normalizePreKeys(preKeys);
 
     const device = await Device.findOne({
       user: userId,
@@ -524,44 +468,40 @@ async function replenishPreKeys(req, res) {
       });
     }
 
-    const documents = preKeys.map(
-      (key, index) => {
-        if (
-          !key ||
-          key.keyId === undefined ||
-          !key.publicKey
-        ) {
-          throw new Error(
-            `Invalid pre-key at index ${index}`
-          );
-        }
+    if (normalizedPreKeys.length === 0) {
+      return res.json({
+        success: true,
+        added: 0,
+      });
+    }
 
-        return {
-          device: device._id,
+    const existingKeys = await PreKey.find({
+      device: device._id,
+      keyId: {
+        $in: normalizedPreKeys.map((key) => key.keyId),
+      },
+    })
+      .select("keyId")
+      .lean();
 
-          keyId: normalizePositiveInteger(
-            key.keyId,
-            `preKeys[${index}].keyId`
-          ),
-
-          publicKey: normalizeBase64(
-            key.publicKey,
-            `preKeys[${index}].publicKey`
-          ),
-
-          consumed: false,
-          consumedAt: null,
-        };
-      }
+    const existingIds = new Set(
+      existingKeys.map((key) => key.keyId)
     );
 
+    const documents = normalizedPreKeys
+      .filter((key) => !existingIds.has(key.keyId))
+      .map((key) => ({
+        device: device._id,
+        keyId: key.keyId,
+        publicKey: key.publicKey,
+        consumed: false,
+        consumedAt: null,
+      }));
+
     if (documents.length > 0) {
-      await PreKey.insertMany(
-        documents,
-        {
-          ordered: false,
-        }
-      );
+      await PreKey.insertMany(documents, {
+        ordered: true,
+      });
     }
 
     return res.json({
@@ -569,22 +509,106 @@ async function replenishPreKeys(req, res) {
       added: documents.length,
     });
   } catch (error) {
-    console.error(
-      "REPLENISH PREKEY ERROR:",
-      error
-    );
+    console.error("REPLENISH PREKEY ERROR:", error);
 
-    if (error?.code === 11000) {
+    if (error.code === 11000) {
       return res.status(409).json({
-        message:
-          "One or more pre-key IDs already exist",
+        message: "One or more pre-key IDs already exist",
       });
     }
 
-    return res.status(500).json({
-      message:
-        "Unable to replenish prekeys",
+    return res.status(400).json({
+      message: error.message || "Unable to replenish prekeys",
     });
+  }
+}
+
+async function reservePreKeyIds(req, res) {
+  const mongoSession = await mongoose.startSession();
+
+  try {
+    const userId = getUserId(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        message: "Authentication required",
+      });
+    }
+
+    const deviceId = normalizePositiveInteger(
+      req.body?.deviceId,
+      "deviceId"
+    );
+
+    const count = normalizePositiveInteger(
+      req.body?.count,
+      "count"
+    );
+
+    if (count > 1000) {
+      return res.status(400).json({
+        message: "Cannot reserve more than 1000 IDs",
+      });
+    }
+
+    let result;
+
+    await mongoSession.withTransaction(async () => {
+      const device = await Device.findOne({
+        user: userId,
+        deviceId,
+        isActive: true,
+      }).session(mongoSession);
+
+      if (!device) {
+        const error = new Error("Device not found");
+        error.statusCode = 404;
+        throw error;
+      }
+
+      // Recover the counter for existing devices.
+      if (!Number.isSafeInteger(device.nextPreKeyId) ||
+          device.nextPreKeyId < 1) {
+        const highest = await PreKey.findOne({
+          device: device._id,
+        })
+          .sort({ keyId: -1 })
+          .select("keyId")
+          .session(mongoSession)
+          .lean();
+
+        device.nextPreKeyId = (highest?.keyId || 0) + 1;
+      }
+
+      const firstId = device.nextPreKeyId;
+      const nextId = firstId + count;
+
+      if (!Number.isSafeInteger(nextId)) {
+        throw new Error("PreKey ID limit exceeded");
+      }
+
+      device.nextPreKeyId = nextId;
+
+      await device.save({ session: mongoSession });
+
+      result = {
+        startId: firstId,
+        count,
+      };
+    });
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error("RESERVE PREKEY IDS ERROR:", error);
+
+    return res.status(error.statusCode || 500).json({
+      message: error.message || "Unable to reserve PreKey IDs",
+    });
+  } finally {
+    await mongoSession.endSession();
   }
 }
 
@@ -593,4 +617,5 @@ module.exports = {
   getUserDevices,
   getDevicePreKeyBundle,
   replenishPreKeys,
+  reservePreKeyIds,
 };

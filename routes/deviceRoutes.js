@@ -7,6 +7,7 @@ const {
   getUserDevices,
   getDevicePreKeyBundle,
   replenishPreKeys,
+  reservePreKeyIds,
 } = require("../controllers/deviceController");
 
 const router = express.Router();
@@ -32,5 +33,7 @@ router.get(
   "/user/:userId/bundle",
   getDevicePreKeyBundle
 );
+
+router.post("/prekeys/reserve", reservePreKeyIds);
 
 module.exports = router;
