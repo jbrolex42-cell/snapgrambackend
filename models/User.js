@@ -88,7 +88,13 @@ const userSchema = new mongoose.Schema(
       maxlength: 50,
       default: "",
     },
-
+    
+    birthday: {
+     type: String,
+     trim: true,
+     default: "",
+    },
+    
     phone: {
       type: String,
       trim: true,

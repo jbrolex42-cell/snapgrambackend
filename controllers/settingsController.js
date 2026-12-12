@@ -69,6 +69,10 @@ async function getSettings(req, res) {
     const user = await User.findById(req.user._id)
       .select(
         [
+          "email",
+          "phone",
+          "birthday",
+          "gender",
           "isPrivate",
           "closeFriends",
           "blockedUsers",
@@ -101,26 +105,30 @@ async function getSettings(req, res) {
       });
     }
 
-    const settings = await getOrCreateSettings(user._id);
+    const userSettings = await getOrCreateSettings(
+      user._id
+    );
 
     return res.json({
       settings: {
+        // Personal information
+        email: user.email || "",
+        phone: user.phone || "",
+        birthday: user.birthday || "",
+        gender: user.gender || "Prefer not to say",
+
+        // Account settings
         isPrivate: Boolean(user.isPrivate),
-
         closeFriends: user.closeFriends || [],
-
         blockedUsers: user.blockedUsers || [],
-
         mutedUsers: user.mutedUsers || [],
-
         restrictedUsers: user.restrictedUsers || [],
-
         isVerified: Boolean(user.isVerified),
-
         verificationStatus:
           user.verificationStatus || "none",
 
-        preferences: cleanSettings(settings),
+        // Existing application settings
+        preferences: cleanSettings(userSettings),
       },
     });
   } catch (error) {
@@ -142,55 +150,167 @@ async function updateSettings(req, res) {
       });
     }
 
-    const settings = await getOrCreateSettings(user._id);
+    const settings = await getOrCreateSettings(
+      user._id
+    );
 
     const body = req.body || {};
 
-    if (body.isPrivate !== undefined) {
-      user.isPrivate = Boolean(body.isPrivate);
+    if (body.email !== undefined) {
+      if (typeof body.email !== "string") {
+        return res.status(400).json({
+          message: "Email must be a string.",
+        });
+      }
 
-      await user.save();
+      const email = body.email.trim().toLowerCase();
+
+      if (
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      ) {
+        return res.status(400).json({
+          message: "Please enter a valid email address.",
+        });
+      }
+
+      const existingUser = await User.findOne({
+        email,
+        _id: { $ne: user._id },
+      }).select("_id");
+
+      if (existingUser) {
+        return res.status(409).json({
+          message: "This email address is already in use.",
+        });
+      }
+
+      user.email = email;
+    }
+
+    if (body.phone !== undefined) {
+      if (typeof body.phone !== "string") {
+        return res.status(400).json({
+          message: "Phone number must be a string.",
+        });
+      }
+
+      const phone = body.phone.trim();
+
+      if (
+        phone &&
+        !/^[+0-9()\\-\\s]{7,20}$/.test(phone)
+      ) {
+        return res.status(400).json({
+          message: "Please enter a valid phone number.",
+        });
+      }
+
+      user.phone = phone;
+    }
+
+    if (body.gender !== undefined) {
+      const allowedGenders = [
+        "Male",
+        "Female",
+        "Non-binary",
+        "Prefer not to say",
+      ];
+
+      if (
+        typeof body.gender !== "string" ||
+        !allowedGenders.includes(body.gender)
+      ) {
+        return res.status(400).json({
+          message: "Please select a valid gender.",
+        });
+      }
+
+      user.gender = body.gender;
+    }
+
+    if (body.birthday !== undefined) {
+      if (typeof body.birthday !== "string") {
+        return res.status(400).json({
+          message: "Birthday must be a string.",
+        });
+      }
+
+      const birthday = body.birthday.trim();
+
+      if (birthday) {
+        const match = birthday.match(
+          /^(\\d{4})-(\\d{2})-(\\d{2})$/
+        );
+
+        if (!match) {
+          return res.status(400).json({
+            message: "Birthday must use YYYY-MM-DD format.",
+          });
+        }
+
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+
+        const date = new Date(
+          Date.UTC(year, month - 1, day)
+        );
+
+        const validDate =
+          date.getUTCFullYear() === year &&
+          date.getUTCMonth() === month - 1 &&
+          date.getUTCDate() === day;
+
+        const today = new Date();
+        today.setUTCHours(0, 0, 0, 0);
+
+        if (
+          !validDate ||
+          date > today ||
+          year < today.getUTCFullYear() - 120
+        ) {
+          return res.status(400).json({
+            message: "Please enter a valid birthday.",
+          });
+        }
+      }
+
+      user.birthday = birthday;
+    }
+
+    if (body.isPrivate !== undefined) {
+      if (typeof body.isPrivate !== "boolean") {
+        return res.status(400).json({
+          message: "isPrivate must be true or false.",
+        });
+      }
+
+      user.isPrivate = body.isPrivate;
     }
 
     const allowedFields = [
       "dailyReminder",
       "showActivityStatus",
       "readReceipts",
-
       "notifications",
-
       "story",
-
       "messages",
-
       "tagsAndMentions",
-
       "comments",
-
       "sharing",
-
       "hiddenWordsEnabled",
       "hiddenWords",
-
       "mediaQuality",
       "uploadAtHighestQuality",
-
       "dataSaver",
       "autoplay",
-
       "appearance",
-
       "language",
-
       "fontSize",
-       
       "animations",
       "reduceMotion",
-
       "accessibility",
-
       "savedLoginInformation",
-
       "twoFactorEnabled",
     ];
 
@@ -221,12 +341,21 @@ async function updateSettings(req, res) {
       }
     }
 
+    await user.save();
     await settings.save();
-
     return res.json({
       message: "Settings updated successfully",
 
-      settings: cleanSettings(settings),
+      settings: {
+        ...cleanSettings(settings),
+
+        email: user.email || "",
+        phone: user.phone || "",
+        birthday: user.birthday || "",
+        gender: user.gender || "Prefer not to say",
+
+        isPrivate: Boolean(user.isPrivate),
+      },
 
       isPrivate: Boolean(user.isPrivate),
     });
@@ -236,10 +365,15 @@ async function updateSettings(req, res) {
       error
     );
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "This email address is already in use.",
+      });
+    }
+
     if (error.name === "ValidationError") {
       return res.status(400).json({
         message: "Invalid settings value",
-
         errors: Object.values(error.errors).map(
           (item) => item.message
         ),
