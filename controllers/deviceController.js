@@ -128,8 +128,6 @@ function normalizeKyberPreKey(value) {
 }
 
 async function registerDevice(req, res) {
-  const mongoSession = await mongoose.startSession();
-
   try {
     const userId = getUserId(req);
 
@@ -171,117 +169,143 @@ async function registerDevice(req, res) {
 
     const normalizedPreKeys = normalizePreKeys(preKeys);
 
-    let result;
-    let added = 0;
+    let device = await Device.findOne({
+      user: userId,
+      deviceId: normalizedDeviceId,
+    });
 
-    await mongoSession.withTransaction(async () => {
-      let device = await Device.findOne({
+    if (device) {
+      if (
+        device.registrationId !== normalizedRegistrationId ||
+        device.identityKey !== normalizedIdentityKey
+      ) {
+        return res.status(409).json({
+          message:
+            "Device identity mismatch. Existing encryption identity was preserved.",
+        });
+      }
+
+      device.isActive = true;
+      device.lastSeenAt = new Date();
+
+      await device.save();
+    } else {
+      device = await Device.create({
         user: userId,
         deviceId: normalizedDeviceId,
-      }).session(mongoSession);
+        registrationId: normalizedRegistrationId,
+        identityKey: normalizedIdentityKey,
+        signedPreKey: normalizedSignedPreKey,
+        kyberPreKey: normalizedKyberPreKey,
+        nextPreKeyId: 1,
+        isActive: true,
+        lastSeenAt: new Date(),
+      });
+    }
 
-      if (device) {
-        // Never silently replace an established device identity.
+    let added = 0;
+
+    if (normalizedPreKeys.length > 0) {
+      const existingKeys = await PreKey.find({
+        device: device._id,
+        keyId: {
+          $in: normalizedPreKeys.map((key) => key.keyId),
+        },
+      })
+        .select("keyId publicKey")
+        .lean();
+
+      const existingById = new Map(
+        existingKeys.map((key) => [
+          key.keyId,
+          key.publicKey,
+        ])
+      );
+
+      for (const key of normalizedPreKeys) {
         if (
-          device.registrationId !== normalizedRegistrationId ||
-          device.identityKey !== normalizedIdentityKey
+          existingById.has(key.keyId) &&
+          existingById.get(key.keyId) !== key.publicKey
         ) {
-          const error = new Error(
-            "Device identity mismatch. Explicit device recovery is required."
-          );
-          error.statusCode = 409;
-          throw error;
-        }
-
-        // Preserve existing signed and Kyber keys.
-        // Only update activity information.
-        device.isActive = true;
-        device.lastSeenAt = new Date();
-
-        await device.save({
-          session: mongoSession,
-        });
-      } else {
-        device = await Device.create(
-          [
-            {
-              user: userId,
-              deviceId: normalizedDeviceId,
-              registrationId: normalizedRegistrationId,
-              identityKey: normalizedIdentityKey,
-              signedPreKey: normalizedSignedPreKey,
-              kyberPreKey: normalizedKyberPreKey,
-              isActive: true,
-              lastSeenAt: new Date(),
-            },
-          ],
-          {
-            session: mongoSession,
-          }
-        );
-
-        device = device[0];
-      }
-
-      // Insert only new prekeys. Never delete or reset consumed keys.
-      if (normalizedPreKeys.length > 0) {
-        const existingKeys = await PreKey.find({
-          device: device._id,
-          keyId: {
-            $in: normalizedPreKeys.map((key) => key.keyId),
-          },
-        })
-          .select("keyId")
-          .session(mongoSession)
-          .lean();
-
-        const existingIds = new Set(
-          existingKeys.map((key) => key.keyId)
-        );
-
-        const newDocuments = normalizedPreKeys
-          .filter((key) => !existingIds.has(key.keyId))
-          .map((key) => ({
-            device: device._id,
-            keyId: key.keyId,
-            publicKey: key.publicKey,
-            consumed: false,
-            consumedAt: null,
-          }));
-
-        if (newDocuments.length > 0) {
-          await PreKey.insertMany(newDocuments, {
-            session: mongoSession,
-            ordered: true,
+          return res.status(409).json({
+            message:
+              `PreKey ID collision: ${key.keyId}. ` +
+              "Existing server key was preserved.",
           });
-
-          added = newDocuments.length;
         }
       }
 
-      result = device;
-    });
+      const newDocuments = normalizedPreKeys
+        .filter((key) => !existingById.has(key.keyId))
+        .map((key) => ({
+          device: device._id,
+          keyId: key.keyId,
+          publicKey: key.publicKey,
+          consumed: false,
+          consumedAt: null,
+        }));
+
+      if (newDocuments.length > 0) {
+        await PreKey.insertMany(newDocuments, {
+          ordered: true,
+        });
+
+        added = newDocuments.length;
+      }
+    }
+
+    // Find the highest ID, including consumed PreKeys.
+    const highest = await PreKey.findOne({
+      device: device._id,
+    })
+      .sort({ keyId: -1 })
+      .select("keyId")
+      .lean();
+
+    const highestSubmitted = normalizedPreKeys.reduce(
+      (maximum, key) => Math.max(maximum, key.keyId),
+      0
+    );
+
+    const minimumNextId = Math.max(
+      (highest?.keyId || 0) + 1,
+      highestSubmitted + 1
+    );
+
+    await Device.updateOne(
+      { _id: device._id },
+      {
+        $max: {
+          nextPreKeyId: minimumNextId,
+        },
+        $set: {
+          lastSeenAt: new Date(),
+          isActive: true,
+        },
+      }
+    );
 
     return res.status(200).json({
       success: true,
       device: {
-        id: result._id,
-        deviceId: result.deviceId,
-        registrationId: result.registrationId,
+        id: device._id,
+        deviceId: device.deviceId,
+        registrationId: device.registrationId,
       },
       addedPreKeys: added,
     });
   } catch (error) {
     console.error("REGISTER DEVICE ERROR:", error);
 
-    return res.status(error.statusCode || 500).json({
-      message:
-        error.statusCode === 409
-          ? error.message
-          : "Unable to register device",
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Device or PreKey ID already exists",
+      });
+    }
+
+    return res.status(500).json({
+      message: "Unable to register device",
     });
-  } finally {
-    await mongoSession.endSession();
   }
 }
 
@@ -380,7 +404,6 @@ async function getDevicePreKeyBundle(req, res) {
       });
     }
 
-    // Atomically reserve one unused one-time prekey.
     const preKey = await PreKey.findOneAndUpdate(
       {
         device: device._id,
@@ -481,15 +504,29 @@ async function replenishPreKeys(req, res) {
         $in: normalizedPreKeys.map((key) => key.keyId),
       },
     })
-      .select("keyId")
+      .select("keyId publicKey")
       .lean();
 
-    const existingIds = new Set(
-      existingKeys.map((key) => key.keyId)
+    const existingById = new Map(
+      existingKeys.map((key) => [
+        key.keyId,
+        key.publicKey,
+      ])
     );
 
+    for (const key of normalizedPreKeys) {
+      if (
+        existingById.has(key.keyId) &&
+        existingById.get(key.keyId) !== key.publicKey
+      ) {
+        return res.status(409).json({
+          message: `PreKey ID collision: ${key.keyId}`,
+        });
+      }
+    }
+
     const documents = normalizedPreKeys
-      .filter((key) => !existingIds.has(key.keyId))
+      .filter((key) => !existingById.has(key.keyId))
       .map((key) => ({
         device: device._id,
         keyId: key.keyId,
@@ -504,6 +541,20 @@ async function replenishPreKeys(req, res) {
       });
     }
 
+    const highestSubmitted = normalizedPreKeys.reduce(
+      (maximum, key) => Math.max(maximum, key.keyId),
+      0
+    );
+
+    await Device.updateOne(
+      { _id: device._id },
+      {
+        $max: {
+          nextPreKeyId: highestSubmitted + 1,
+        },
+      }
+    );
+
     return res.json({
       success: true,
       added: documents.length,
@@ -513,19 +564,17 @@ async function replenishPreKeys(req, res) {
 
     if (error.code === 11000) {
       return res.status(409).json({
-        message: "One or more pre-key IDs already exist",
+        message: "One or more PreKey IDs already exist",
       });
     }
 
     return res.status(400).json({
-      message: error.message || "Unable to replenish prekeys",
+      message: error.message || "Unable to replenish PreKeys",
     });
   }
 }
 
 async function reservePreKeyIds(req, res) {
-  const mongoSession = await mongoose.startSession();
-
   try {
     const userId = getUserId(req);
 
@@ -551,64 +600,74 @@ async function reservePreKeyIds(req, res) {
       });
     }
 
-    let result;
+    const device = await Device.findOne({
+      user: userId,
+      deviceId,
+      isActive: true,
+    }).select("_id nextPreKeyId");
 
-    await mongoSession.withTransaction(async () => {
-      const device = await Device.findOne({
+    if (!device) {
+      return res.status(404).json({
+        message: "Device not found",
+      });
+    }
+
+    // Find the highest existing ID, including consumed keys.
+    const highest = await PreKey.findOne({
+      device: device._id,
+    })
+      .sort({ keyId: -1 })
+      .select("keyId")
+      .lean();
+
+    const minimumNextId = (highest?.keyId || 0) + 1;
+
+    // Ensure the counter never moves backwards.
+    await Device.updateOne(
+      { _id: device._id },
+      {
+        $max: {
+          nextPreKeyId: minimumNextId,
+        },
+      }
+    );
+
+    const reserved = await Device.findOneAndUpdate(
+      {
+        _id: device._id,
         user: userId,
-        deviceId,
         isActive: true,
-      }).session(mongoSession);
-
-      if (!device) {
-        const error = new Error("Device not found");
-        error.statusCode = 404;
-        throw error;
+        nextPreKeyId: {
+          $lte: Number.MAX_SAFE_INTEGER - count,
+        },
+      },
+      {
+        $inc: {
+          nextPreKeyId: count,
+        },
+      },
+      {
+        new: false,
       }
+    ).select("nextPreKeyId");
 
-      // Recover the counter for existing devices.
-      if (!Number.isSafeInteger(device.nextPreKeyId) ||
-          device.nextPreKeyId < 1) {
-        const highest = await PreKey.findOne({
-          device: device._id,
-        })
-          .sort({ keyId: -1 })
-          .select("keyId")
-          .session(mongoSession)
-          .lean();
-
-        device.nextPreKeyId = (highest?.keyId || 0) + 1;
-      }
-
-      const firstId = device.nextPreKeyId;
-      const nextId = firstId + count;
-
-      if (!Number.isSafeInteger(nextId)) {
-        throw new Error("PreKey ID limit exceeded");
-      }
-
-      device.nextPreKeyId = nextId;
-
-      await device.save({ session: mongoSession });
-
-      result = {
-        startId: firstId,
-        count,
-      };
-    });
+    if (!reserved) {
+      return res.status(409).json({
+        message: "Unable to reserve PreKey IDs",
+      });
+    }
 
     return res.json({
       success: true,
-      ...result,
+      startId: reserved.nextPreKeyId,
+      count,
     });
   } catch (error) {
     console.error("RESERVE PREKEY IDS ERROR:", error);
 
-    return res.status(error.statusCode || 500).json({
+    return res.status(500).json({
       message: error.message || "Unable to reserve PreKey IDs",
     });
-  } finally {
-    await mongoSession.endSession();
   }
 }
 
