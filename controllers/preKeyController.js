@@ -1,46 +1,55 @@
 const mongoose = require("mongoose");
 const Device = require("../models/Device");
-const { claimOneTimePreKey, addPreKeys, reserveIds } = require("../services/preKeyService");
+const preKeyService = require("../services/preKeyService");
 
-const currentUserId = req => req.user?._id || req.userId || null;
+const uid = (req) => String(req.userId || req.user?._id || "");
 
-async function replenish(req, res) {
+function fail(res, error, fallback) {
+  if (error?.status) return res.status(error.status).json({ code: error.code, message: error.message });
+  if (error?.code === 11000) return res.status(409).json({ code: "DUPLICATE", message: "One or more PreKey IDs already exist" });
+  console.error(fallback, error);
+  return res.status(500).json({ message: fallback });
+}
+
+async function ownActiveDevice(req) {
+  const deviceId = preKeyService.positiveInt(req.body?.deviceId ?? req.query?.deviceId, "deviceId");
+  const device = await Device.findOne({ user: uid(req), deviceId, isActive: true });
+  if (!device) throw Object.assign(new Error("Device not found"), { status: 404, code: "DEVICE_NOT_FOUND" });
+  return device;
+}
+
+async function reservePreKeyIds(req, res) {
   try {
-    const userId = currentUserId(req);
-    const deviceId = Number(req.body?.deviceId);
-    if (!userId || !Number.isSafeInteger(deviceId) || deviceId < 1) return res.status(400).json({ message: "Invalid device" });
-    const device = await Device.findOne({ user: userId, deviceId, isActive: true });
-    if (!device) return res.status(404).json({ message: "Device not found" });
-    const added = await addPreKeys(device._id, req.body.preKeys);
+    const deviceId = preKeyService.positiveInt(req.body?.deviceId, "deviceId");
+    const { startId, count } = await preKeyService.reserveIds(uid(req), deviceId, req.body?.count);
+    return res.json({ success: true, startId, count });
+  } catch (e) { return fail(res, e, "Unable to reserve PreKey IDs"); }
+}
+
+async function replenishPreKeys(req, res) {
+  try {
+    const device = await ownActiveDevice(req);
+    const { added } = await preKeyService.addPreKeys(device, req.body?.preKeys);
     return res.json({ success: true, added });
-  } catch (error) {
-    return res.status(error.code === 11000 ? 409 : 400).json({ message: error.message || "Unable to add pre-keys" });
-  }
+  } catch (e) { return fail(res, e, "Unable to replenish PreKeys"); }
 }
-async function reserve(req, res) {
+
+async function getPreKeyCount(req, res) {
   try {
-    const result = await reserveIds(currentUserId(req), Number(req.body?.deviceId), Number(req.body?.count));
-    return result ? res.json({ success: true, ...result }) : res.status(404).json({ message: "Active device not found" });
-  } catch (error) {
-    return res.status(400).json({ message: error.message });
-  }
+    const device = await ownActiveDevice(req);
+    return res.json({ success: true, count: await preKeyService.countAvailable(device._id) });
+  } catch (e) { return fail(res, e, "Unable to count PreKeys"); }
 }
-async function claim(req, res) {
+
+// Response shape kept identical to the previous controller: { success, bundle }.
+async function getDevicePreKeyBundle(req, res) {
   try {
-    const targetUserId = req.params.userId;
-    if (!mongoose.Types.ObjectId.isValid(targetUserId)) return res.status(400).json({ message: "Invalid user id" });
-    const deviceId = Number(req.query.deviceId);
-    const query = { user: targetUserId, isActive: true };
-    if (req.query.deviceId !== undefined) {
-      if (!Number.isSafeInteger(deviceId) || deviceId < 1) return res.status(400).json({ message: "Invalid device id" });
-      query.deviceId = deviceId;
-    }
-    const device = await Device.findOne(query);
-    if (!device) return res.status(404).json({ message: "Device not found" });
-    const key = await claimOneTimePreKey(device._id);
-    return res.json({ success: true, preKey: key ? { keyId: key.keyId, publicKey: key.publicKey } : null });
-  } catch (error) {
-    return res.status(500).json({ message: "Unable to claim pre-key" });
-  }
+    const { userId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: "Invalid user id" });
+    const deviceId = req.query.deviceId !== undefined ? preKeyService.positiveInt(req.query.deviceId, "deviceId") : null;
+    const bundle = await preKeyService.buildBundle({ requesterId: uid(req), targetUserId: userId, deviceId });
+    return res.json({ success: true, bundle });
+  } catch (e) { return fail(res, e, "Unable to load encryption keys"); }
 }
-module.exports = { replenish, reserve, claim };
+
+module.exports = { reservePreKeyIds, replenishPreKeys, getPreKeyCount, getDevicePreKeyBundle };

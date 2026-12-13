@@ -195,7 +195,6 @@ async function getMessages(req, res) {
       });
     }
 
-    // Fetch latest messages.
     const messages = await Message.find({
       conversation: conversationId,
     })
@@ -211,7 +210,6 @@ async function getMessages(req, res) {
       .limit(MESSAGE_PAGE_SIZE)
       .lean();
 
-    // Return oldest to newest.
     messages.reverse();
 
     await conversation.populate(
@@ -362,7 +360,6 @@ async function sendMessage(req, res) {
       }
     }
 
-    // Save the encrypted message exactly once.
     const message = await Message.create({
       conversation: conversationId,
       sender: senderId,
@@ -375,7 +372,6 @@ async function sendMessage(req, res) {
       readBy: [senderId],
     });
 
-    // Update the conversation preview.
     conversation.lastMessage = message._id;
     conversation.lastMessageAt = message.createdAt;
     conversation.encryptionEnabled = true;
@@ -383,7 +379,6 @@ async function sendMessage(req, res) {
 
     await conversation.save();
 
-    // Populate sender so the recipient gets the expected message shape.
     await message.populate("sender", MESSAGE_SENDER_FIELDS);
 
     const messagePayload = {
@@ -401,8 +396,6 @@ async function sendMessage(req, res) {
       deleted: message.deleted,
     };
 
-    // Notify all connected devices belonging to the recipient.
-    // Socket.IO is used for delivery only, not database persistence.
     try {
       const io = req.app.get("io");
 
@@ -417,7 +410,7 @@ async function sendMessage(req, res) {
         );
       }
     } catch (socketError) {
-      // Do not turn a successfully saved message into an HTTP failure.
+
       console.error(
         "MESSAGE SOCKET DELIVERY ERROR:",
         socketError

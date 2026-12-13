@@ -111,13 +111,11 @@ async function getSettings(req, res) {
 
     return res.json({
       settings: {
-        // Personal information
+
         email: user.email || "",
         phone: user.phone || "",
         birthday: user.birthday || "",
         gender: user.gender || "Prefer not to say",
-
-        // Account settings
         isPrivate: Boolean(user.isPrivate),
         closeFriends: user.closeFriends || [],
         blockedUsers: user.blockedUsers || [],
@@ -126,8 +124,6 @@ async function getSettings(req, res) {
         isVerified: Boolean(user.isVerified),
         verificationStatus:
           user.verificationStatus || "none",
-
-        // Existing application settings
         preferences: cleanSettings(userSettings),
       },
     });

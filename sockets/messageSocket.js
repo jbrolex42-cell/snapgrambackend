@@ -268,7 +268,7 @@ function registerMessageSocket(io, socket) {
       );
 
     } catch (error) {
-      // Handle duplicate requests safely.
+
       if (error.code === 11000) {
         try {
           const duplicate = await Message.findOne({

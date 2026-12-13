@@ -248,15 +248,12 @@ async function startServer() {
 
     console.log("[startup] MongoDB connected successfully");
 
-    // Initialize Socket.IO exactly once.
     const io = initializeSocket(server);
 
-    // Make Socket.IO accessible to Express routes.
     app.set("io", io);
 
     console.log("[startup] Socket.IO initialized successfully");
 
-    // Start HTTP server after database and sockets are ready.
     server.listen(PORT, () => {
       console.log("------------------------------------");
       console.log(" SNAPGRAM BACKEND STARTED SUCCESSFULLY");

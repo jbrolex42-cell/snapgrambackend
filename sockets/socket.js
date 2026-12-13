@@ -177,7 +177,6 @@ function initializeSocket(server) {
 
     addSocketToUser(io, userId, socket.id);
 
-    // Automatically join personal room
     socket.join(getUserRoom(userId));
 
     try {
@@ -198,7 +197,6 @@ function initializeSocket(server) {
       console.error("MESSAGE SOCKET REGISTRATION ERROR:", error);
     }
 
-    // Broadcast online status only on first connection
     if (io.connectedUsers.get(userId)?.size === 1) {
       broadcastUserStatus(io, userId, true);
     }
