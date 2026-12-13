@@ -28,6 +28,7 @@ const likeRoutes = require("./routes/likeRoutes");
 const messageRoutes = require("./routes/messageRoutes");
 const callRoutes = require("./routes/callRoutes");
 const deviceRoutes = require("./routes/deviceRoutes");
+const encryptionRoutes = require("./routes/encryptionRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
 const verificationRoutes = require("./routes/verificationRoutes");
@@ -134,6 +135,7 @@ app.use("/api/reels", reelRoutes);
 app.use("/api/likes", likeRoutes);
 
 app.use("/api/messages", messageRoutes);
+app.use("/api/encryption", encryptionRoutes);
 
 app.use(
   "/api/devices",
@@ -224,68 +226,57 @@ app.use(
 
 async function startServer() {
   try {
-    console.log(
-      "[startup] Starting Snapgram..."
-    );
+    console.log("[startup] Starting Snapgram...");
 
-    console.log(
-      "[startup] MONGO_URI exists:",
-      Boolean(process.env.MONGO_URI)
-    );
+    if (!process.env.MONGO_URI) {
+      throw new Error("MONGO_URI is missing from .env");
+    }
 
+    if (!process.env.JWT_SECRET) {
+      throw new Error("JWT_SECRET is missing from .env");
+    }
+
+    console.log("[startup] MONGO_URI exists: true");
     console.log(
       "[startup] MONGO_URI prefix:",
-      process.env.MONGO_URI
-        ? process.env.MONGO_URI.slice(0, 14)
-        : "undefined"
+      process.env.MONGO_URI.slice(0, 14)
     );
 
-    console.log(
-      "[startup] Connecting to MongoDB..."
-    );
+    console.log("[startup] Connecting to MongoDB...");
 
     await connectDB();
 
-    console.log(
-      "[startup] MongoDB connected successfully"
-    );
+    console.log("[startup] MongoDB connected successfully");
 
+    // Initialize Socket.IO exactly once.
     const io = initializeSocket(server);
-      app.set("io", io);
 
-      console.log(
-         "[startup] Socket.IO initialized successfully"
-      );
+    // Make Socket.IO accessible to Express routes.
+    app.set("io", io);
 
+    console.log("[startup] Socket.IO initialized successfully");
+
+    // Start HTTP server after database and sockets are ready.
     server.listen(PORT, () => {
-      console.log(
-        `Snapgram server running on port ${PORT}`
-      );
+      console.log("------------------------------------");
+      console.log(" SNAPGRAM BACKEND STARTED SUCCESSFULLY");
+      console.log("------------------------------------");
 
-      console.log(
-        "[startup] Monetization routes enabled:"
-      );
+      console.log(`[server] Port: ${PORT}`);
+      console.log(`[server] Environment: ${process.env.NODE_ENV || "development"}`);
+      console.log("[server] MongoDB: Connected");
+      console.log("[server] Socket.IO: Initialized");
 
-      console.log(
-        "  /api/gifts"
-      );
-
-      console.log(
-        "  /api/earnings"
-      );
-
-      console.log(
-        "  /api/payouts"
-      );
-
-      console.log(
-        "  /api/monetization"
-      );
+      console.log("[startup] Monetization routes enabled:");
+      console.log("  /api/gifts");
+      console.log("  /api/earnings");
+      console.log("  /api/payouts");
+      console.log("  /api/monetization");
     });
   } catch (error) {
     console.error(
       "[startup] Failed to start Snapgram:",
-      error
+      error.message || error
     );
 
     process.exit(1);

@@ -113,6 +113,11 @@ const deviceSchema = new mongoose.Schema(
       index: true,
     },
 
+    revokedAt: {
+      type: Date,
+      default: null,
+    },
+
     lastSeenAt: {
       type: Date,
       default: Date.now,

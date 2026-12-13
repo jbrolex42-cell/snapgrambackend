@@ -671,10 +671,36 @@ async function reservePreKeyIds(req, res) {
   }
 }
 
+async function listDevices(req, res) {
+  try {
+    const userId = req.params.userId;
+    if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: "Invalid user id" });
+    const devices = await Device.find({ user: userId, isActive: true })
+      .select("deviceId registrationId identityKey signedPreKey kyberPreKey lastSeenAt").lean();
+    return res.json({ success: true, devices });
+  } catch (error) { return res.status(500).json({ message: "Unable to list devices" }); }
+}
+
+async function revokeDevice(req, res) {
+  try {
+    const deviceId = normalizePositiveInteger(req.params.deviceId, "deviceId");
+    const device = await Device.findOneAndUpdate(
+      { user: getUserId(req), deviceId, isActive: true },
+      { $set: { isActive: false, revokedAt: new Date() } },
+      { new: true }
+    );
+    if (!device) return res.status(404).json({ message: "Active device not found" });
+    await PreKey.updateMany({ device: device._id, consumed: false }, { $set: { consumed: true, consumedAt: new Date() } });
+    return res.json({ success: true, device: { deviceId: device.deviceId, revokedAt: device.revokedAt || new Date() } });
+  } catch (error) { return res.status(400).json({ message: error.message || "Unable to revoke device" }); }
+}
+
 module.exports = {
   registerDevice,
   getUserDevices,
   getDevicePreKeyBundle,
   replenishPreKeys,
   reservePreKeyIds,
+  listDevices,
+  revokeDevice,
 };

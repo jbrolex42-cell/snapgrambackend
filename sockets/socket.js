@@ -3,15 +3,13 @@ const jwt = require("jsonwebtoken");
 
 const registerCallSocket = require("./callSocket");
 const registerLiveSocket = require("./liveSocket");
+const registerMessageSocket = require("./messageSocket");
 
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
-const registerMessageSocket = require("./messageSocket");
 
 function normalizeId(value) {
-  if (!value) {
-    return null;
-  }
+  if (!value) return null;
 
   if (typeof value === "object" && value._id) {
     return String(value._id);
@@ -29,19 +27,17 @@ function getConversationRoom(conversationId) {
 }
 
 function isValidConversationId(conversationId) {
-  if (!conversationId) {
-    return false;
-  }
-
-  return /^[a-f\d]{24}$/i.test(String(conversationId));
+  return (
+    conversationId &&
+    /^[a-f\d]{24}$/i.test(String(conversationId))
+  );
 }
 
 async function isConversationMember(conversationId, userId) {
-  if (!conversationId || !userId) {
-    return false;
-  }
-
-  if (!isValidConversationId(conversationId)) {
+  if (
+    !isValidConversationId(conversationId) ||
+    !userId
+  ) {
     return false;
   }
 
@@ -55,9 +51,8 @@ async function isConversationMember(conversationId, userId) {
 
 async function getConversation(conversationId, userId) {
   if (
-    !conversationId ||
-    !userId ||
-    !isValidConversationId(conversationId)
+    !isValidConversationId(conversationId) ||
+    !userId
   ) {
     return null;
   }
@@ -69,36 +64,30 @@ async function getConversation(conversationId, userId) {
 }
 
 function addSocketToUser(io, userId, socketId) {
-  const normalizedUserId = normalizeId(userId);
+  const id = normalizeId(userId);
 
-  if (!normalizedUserId) {
-    return;
+  if (!id) return;
+
+  if (!io.connectedUsers.has(id)) {
+    io.connectedUsers.set(id, new Set());
   }
 
-  if (!io.connectedUsers.has(normalizedUserId)) {
-    io.connectedUsers.set(normalizedUserId, new Set());
-  }
-
-  io.connectedUsers.get(normalizedUserId).add(socketId);
+  io.connectedUsers.get(id).add(socketId);
 }
 
 function removeSocketFromUser(io, userId, socketId) {
-  const normalizedUserId = normalizeId(userId);
+  const id = normalizeId(userId);
 
-  if (!normalizedUserId) {
-    return false;
-  }
+  if (!id) return false;
 
-  const sockets = io.connectedUsers.get(normalizedUserId);
+  const sockets = io.connectedUsers.get(id);
 
-  if (!sockets) {
-    return false;
-  }
+  if (!sockets) return false;
 
   sockets.delete(socketId);
 
   if (sockets.size === 0) {
-    io.connectedUsers.delete(normalizedUserId);
+    io.connectedUsers.delete(id);
     return true;
   }
 
@@ -106,18 +95,12 @@ function removeSocketFromUser(io, userId, socketId) {
 }
 
 function emitToUser(io, userId, event, payload) {
-  if (!userId) {
-    return;
-  }
+  if (!userId) return;
 
   io.to(getUserRoom(userId)).emit(event, payload);
 }
 
 function broadcastUserStatus(io, userId, online) {
-  if (!userId) {
-    return;
-  }
-
   io.emit("user:status", {
     userId: String(userId),
     online: Boolean(online),
@@ -131,7 +114,6 @@ function initializeSocket(server) {
       origin: true,
       credentials: true,
     },
-
     transports: ["websocket", "polling"],
   });
 
@@ -147,9 +129,11 @@ function initializeSocket(server) {
         );
 
       if (!token) {
-        return next(
-          new Error("Authentication token required")
-        );
+        return next(new Error("Authentication token required"));
+      }
+
+      if (!process.env.JWT_SECRET) {
+        return next(new Error("JWT_SECRET is not configured"));
       }
 
       const decoded = jwt.verify(
@@ -163,9 +147,7 @@ function initializeSocket(server) {
         decoded?.userId;
 
       if (!userId) {
-        return next(
-          new Error("Invalid authentication token")
-        );
+        return next(new Error("Invalid authentication token"));
       }
 
       socket.userId = String(userId);
@@ -174,12 +156,10 @@ function initializeSocket(server) {
     } catch (error) {
       console.error(
         "SOCKET AUTH ERROR:",
-        error?.message || error
+        error.message
       );
 
-      next(
-        new Error("Socket authentication failed")
-      );
+      next(new Error("Socket authentication failed"));
     }
   });
 
@@ -195,379 +175,239 @@ function initializeSocket(server) {
       `Socket connected: ${socket.id} | User: ${userId}`
     );
 
-    addSocketToUser(
-      io,
-      userId,
-      socket.id
-    );
+    addSocketToUser(io, userId, socket.id);
 
+    // Automatically join personal room
     socket.join(getUserRoom(userId));
-
-    socket.io = io;
-
-    if (
-      io.connectedUsers
-        .get(userId)
-        ?.size === 1
-    ) {
-      broadcastUserStatus(
-        io,
-        userId,
-        true
-      );
-    }
 
     try {
       registerCallSocket(io, socket);
     } catch (error) {
-      console.error(
-        "CALL SOCKET REGISTRATION ERROR:",
-        error
-      );
+      console.error("CALL SOCKET REGISTRATION ERROR:", error);
     }
 
     try {
       registerLiveSocket(io, socket);
     } catch (error) {
-      console.error(
-        "LIVE SOCKET REGISTRATION ERROR:",
-        error
-      );
+      console.error("LIVE SOCKET REGISTRATION ERROR:", error);
     }
 
-    socket.on(
-      "conversation:join",
-      async (payload = {}) => {
-        try {
-          const conversationId =
-            normalizeId(
-              payload.conversationId
-            );
+    try {
+      registerMessageSocket(io, socket);
+    } catch (error) {
+      console.error("MESSAGE SOCKET REGISTRATION ERROR:", error);
+    }
 
-          if (!conversationId) {
-            return;
-          }
+    // Broadcast online status only on first connection
+    if (io.connectedUsers.get(userId)?.size === 1) {
+      broadcastUserStatus(io, userId, true);
+    }
 
-          const member =
-            await isConversationMember(
-              conversationId,
-              userId
-            );
+    socket.on("conversation:join", async (payload = {}) => {
+      try {
+        const conversationId = normalizeId(
+          payload.conversationId
+        );
 
-          if (!member) {
-            socket.emit(
-              "conversation:error",
-              {
-                conversationId,
-                message:
-                  "You are not a member of this conversation.",
-              }
-            );
+        if (!conversationId) return;
 
-            return;
-          }
+        const member = await isConversationMember(
+          conversationId,
+          userId
+        );
 
-          const room =
-            getConversationRoom(
-              conversationId
-            );
+        if (!member) {
+          socket.emit("conversation:error", {
+            conversationId,
+            message: "You are not a member of this conversation.",
+          });
 
-          socket.join(room);
-
-          socket.emit(
-            "conversation:joined",
-            {
-              conversationId,
-              room,
-            }
-          );
-
-          console.log(
-            `Conversation joined: ${userId} -> ${conversationId}`
-          );
-        } catch (error) {
-          console.error(
-            "CONVERSATION JOIN ERROR:",
-            error
-          );
+          return;
         }
+
+        const room = getConversationRoom(conversationId);
+
+        socket.join(room);
+
+        socket.emit("conversation:joined", {
+          conversationId,
+          room,
+        });
+
+        console.log(
+          `Conversation joined: ${userId} -> ${conversationId}`
+        );
+      } catch (error) {
+        console.error("CONVERSATION JOIN ERROR:", error);
       }
-    );
+    });
 
-    socket.on(
-      "conversation:leave",
-      (payload = {}) => {
-        try {
-          const conversationId =
-            normalizeId(
-              payload.conversationId
-            );
+    socket.on("conversation:leave", (payload = {}) => {
+      try {
+        const conversationId = normalizeId(
+          payload.conversationId
+        );
 
-          if (!conversationId) {
-            return;
+        if (!conversationId) return;
+
+        socket.leave(
+          getConversationRoom(conversationId)
+        );
+
+        socket.emit("conversation:left", {
+          conversationId,
+        });
+      } catch (error) {
+        console.error("CONVERSATION LEAVE ERROR:", error);
+      }
+    });
+
+    socket.on("typing:start", async (payload = {}) => {
+      try {
+        const conversationId = normalizeId(
+          payload.conversationId
+        );
+
+        if (!conversationId) return;
+
+        const conversation = await getConversation(
+          conversationId,
+          userId
+        );
+
+        if (!conversation) return;
+
+        const receiverId = conversation.participants
+          .map(normalizeId)
+          .find((id) => id !== userId);
+
+        if (!receiverId) return;
+
+        emitToUser(
+          io,
+          receiverId,
+          "typing:start",
+          {
+            conversationId,
+            userId,
           }
+        );
+      } catch (error) {
+        console.error("TYPING START ERROR:", error);
+      }
+    });
 
-          const room =
-            getConversationRoom(
-              conversationId
-            );
+    socket.on("typing:stop", async (payload = {}) => {
+      try {
+        const conversationId = normalizeId(
+          payload.conversationId
+        );
 
-          socket.leave(room);
+        if (!conversationId) return;
 
-          socket.emit(
-            "conversation:left",
-            {
-              conversationId,
-            }
-          );
-        } catch (error) {
-          console.error(
-            "CONVERSATION LEAVE ERROR:",
-            error
-          );
+        const conversation = await getConversation(
+          conversationId,
+          userId
+        );
+
+        if (!conversation) return;
+
+        const receiverId = conversation.participants
+          .map(normalizeId)
+          .find((id) => id !== userId);
+
+        if (!receiverId) return;
+
+        emitToUser(
+          io,
+          receiverId,
+          "typing:stop",
+          {
+            conversationId,
+            userId,
+          }
+        );
+      } catch (error) {
+        console.error("TYPING STOP ERROR:", error);
+      }
+    });
+
+    socket.on("message:seen", async (payload = {}) => {
+      try {
+        const conversationId = normalizeId(
+          payload.conversationId
+        );
+
+        const messageId = normalizeId(
+          payload.messageId ||
+          (
+            Array.isArray(payload.messageIds)
+              ? payload.messageIds[0]
+              : null
+          )
+        );
+
+        if (!conversationId || !messageId) return;
+
+        const conversation = await getConversation(
+          conversationId,
+          userId
+        );
+
+        if (!conversation) return;
+
+        const message = await Message.findOne({
+          _id: messageId,
+          conversation: conversationId,
+        }).select("sender conversation");
+
+        if (!message) return;
+
+        const senderId = normalizeId(message.sender);
+
+        if (!senderId || senderId === userId) return;
+
+        emitToUser(
+          io,
+          senderId,
+          "message:seen",
+          {
+            conversationId,
+            messageId,
+            seenBy: userId,
+          }
+        );
+      } catch (error) {
+        console.error("MESSAGE SEEN ERROR:", error);
+      }
+    });
+
+    socket.on("user:join", () => {
+      socket.join(getUserRoom(userId));
+    });
+
+    socket.on("disconnect", (reason) => {
+      try {
+        const becameOffline = removeSocketFromUser(
+          io,
+          userId,
+          socket.id
+        );
+
+        if (becameOffline) {
+          broadcastUserStatus(io, userId, false);
         }
+
+        console.log(
+          `Socket disconnected: ${socket.id} | User: ${userId} | Reason: ${reason}`
+        );
+      } catch (error) {
+        console.error("SOCKET DISCONNECT ERROR:", error);
       }
-    );
-
-    socket.on(
-      "typing:start",
-      async (payload = {}) => {
-        try {
-          const conversationId =
-            normalizeId(
-              payload.conversationId
-            );
-
-          if (!conversationId) {
-            return;
-          }
-
-          const conversation =
-            await getConversation(
-              conversationId,
-              userId
-            );
-
-          if (!conversation) {
-            return;
-          }
-
-          const receiverId =
-            conversation.participants
-              .map(normalizeId)
-              .find(
-                (id) =>
-                  id !== userId
-              );
-
-          if (!receiverId) {
-            return;
-          }
-
-          emitToUser(
-            io,
-            receiverId,
-            "typing:start",
-            {
-              conversationId,
-              userId,
-            }
-          );
-        } catch (error) {
-          console.error(
-            "TYPING START ERROR:",
-            error
-          );
-        }
-      }
-    );
-
-    socket.on(
-      "typing:stop",
-      async (payload = {}) => {
-        try {
-          const conversationId =
-            normalizeId(
-              payload.conversationId
-            );
-
-          if (!conversationId) {
-            return;
-          }
-
-          const conversation =
-            await getConversation(
-              conversationId,
-              userId
-            );
-
-          if (!conversation) {
-            return;
-          }
-
-          const receiverId =
-            conversation.participants
-              .map(normalizeId)
-              .find(
-                (id) =>
-                  id !== userId
-              );
-
-          if (!receiverId) {
-            return;
-          }
-
-          emitToUser(
-            io,
-            receiverId,
-            "typing:stop",
-            {
-              conversationId,
-              userId,
-            }
-          );
-        } catch (error) {
-          console.error(
-            "TYPING STOP ERROR:",
-            error
-          );
-        }
-      }
-    );
-
-    socket.on(
-      "message:seen",
-      async (payload = {}) => {
-        try {
-          const conversationId =
-            normalizeId(
-              payload.conversationId
-            );
-
-          const messageId =
-            normalizeId(
-              payload.messageId ||
-                (
-                  Array.isArray(
-                    payload.messageIds
-                  )
-                    ? payload.messageIds[0]
-                    : null
-                )
-            );
-
-          if (
-            !conversationId ||
-            !messageId
-          ) {
-            return;
-          }
-
-          const conversation =
-            await getConversation(
-              conversationId,
-              userId
-            );
-
-          if (!conversation) {
-            return;
-          }
-
-          const message =
-            await Message.findOne({
-              _id: messageId,
-              conversation:
-                conversationId,
-            }).select(
-              "sender conversation"
-            );
-
-          if (!message) {
-            return;
-          }
-
-          const senderId =
-            normalizeId(
-              message.sender
-            );
-
-          if (
-            !senderId ||
-            senderId === userId
-          ) {
-            return;
-          }
-
-          emitToUser(
-            io,
-            senderId,
-            "message:seen",
-            {
-              conversationId,
-              messageId,
-              seenBy: userId,
-            }
-          );
-        } catch (error) {
-          console.error(
-            "MESSAGE SEEN ERROR:",
-            error
-          );
-        }
-      }
-    );
-
-    socket.on(
-      "user:join",
-      () => {
-        try {
-          socket.join(
-            getUserRoom(userId)
-          );
-        } catch (error) {
-          console.error(
-            "USER JOIN ERROR:",
-            error
-          );
-        }
-      }
-    );
-
-    socket.on(
-      "disconnect",
-      (reason) => {
-        try {
-          const becameOffline =
-            removeSocketFromUser(
-              io,
-              userId,
-              socket.id
-            );
-
-          if (becameOffline) {
-            broadcastUserStatus(
-              io,
-              userId,
-              false
-            );
-          }
-
-          console.log(
-            `Socket disconnected: ${socket.id} | User: ${userId} | Reason: ${reason}`
-          );
-        } catch (error) {
-          console.error(
-            "SOCKET DISCONNECT ERROR:",
-            error
-          );
-        }
-      }
-    );
+    });
   });
 
-  console.log(
-    "Socket.IO initialized successfully"
-  );
+  console.log("Socket.IO initialized successfully");
 
   return io;
 }
@@ -575,12 +415,3 @@ function initializeSocket(server) {
 module.exports = {
   initializeSocket,
 };
-
-try {
-  registerMessageSocket(io, socket);
-} catch (error) {
-  console.error(
-    "MESSAGE SOCKET REGISTRATION ERROR:",
-    error
-  );
-}

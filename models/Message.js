@@ -124,6 +124,12 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+
+    clientMessageId: {
+      type: String,
+      default: null,
+      maxlength: 100,
+   },
   },
   {
     timestamps: true,
@@ -139,6 +145,19 @@ messageSchema.index({
   sender: 1,
   createdAt: -1,
 });
+
+messageSchema.index(
+  {
+    sender: 1,
+    clientMessageId: 1,
+  },
+  {
+    unique: true,
+    partialFilterExpression: {
+      clientMessageId: { $type: "string" },
+    },
+  }
+);
 
 module.exports =
   mongoose.models.Message ||

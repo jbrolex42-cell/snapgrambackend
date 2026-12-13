@@ -8,6 +8,7 @@ const {
   getDevicePreKeyBundle,
   replenishPreKeys,
   reservePreKeyIds,
+  revokeDevice,
 } = require("../controllers/deviceController");
 
 const router = express.Router();
@@ -35,5 +36,6 @@ router.get(
 );
 
 router.post("/prekeys/reserve", reservePreKeyIds);
+router.delete("/:deviceId", revokeDevice);
 
 module.exports = router;
